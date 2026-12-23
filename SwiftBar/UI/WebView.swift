@@ -98,12 +98,14 @@ final class PinnedWebPanel: NSPanel {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { keyboardEnabled }
     override var canBecomeMain: Bool { false }
 
+    private let keyboardEnabled: Bool
     private let coordinator: WebView.Coordinator
 
-    init(url: URL, zoom: CGFloat) {
+    init(url: URL, zoom: CGFloat, keyboardEnabled: Bool) {
+        self.keyboardEnabled = keyboardEnabled
         let view = WebView(request: URLRequest(url: url), zoomFactor: zoom)
         coordinator = view.makeCoordinator()
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -119,8 +121,8 @@ final class PinnedWebPanel: NSPanel {
         webView.load(view.request)
     }
 
-    func matches(url: URL, zoom: CGFloat) -> Bool {
-        coordinator.parent.request.url == url && coordinator.parent.zoomFactor == zoom
+    func matches(url: URL, zoom: CGFloat, keyboardEnabled: Bool) -> Bool {
+        self.keyboardEnabled == keyboardEnabled && coordinator.parent.request.url == url && coordinator.parent.zoomFactor == zoom
     }
 
     func show(below button: NSStatusBarButton, size: NSSize) {
@@ -133,5 +135,9 @@ final class PinnedWebPanel: NSPanel {
         let y = max(bounds.minY, min(anchor.minY, bounds.maxY) - height)
         setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
         orderFrontRegardless()
+        if keyboardEnabled {
+            makeKey()
+            makeFirstResponder(contentView)
+        }
     }
 }

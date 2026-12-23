@@ -520,9 +520,10 @@ extension MenubarItem {
 
     private func showPinnedWebPanel(url: URL, params: MenuLineParameters) {
         guard let button = barItem.button else { return }
-        if pinnedWebPanel?.matches(url: url, zoom: params.webViewZoom) != true {
+        let keyboardEnabled = plugin?.metadata?.pinnedWebViewKeyboard == true
+        if pinnedWebPanel?.matches(url: url, zoom: params.webViewZoom, keyboardEnabled: keyboardEnabled) != true {
             closePinnedWebPanel()
-            pinnedWebPanel = PinnedWebPanel(url: url, zoom: params.webViewZoom)
+            pinnedWebPanel = PinnedWebPanel(url: url, zoom: params.webViewZoom, keyboardEnabled: keyboardEnabled)
         }
         pinnedWebPanel?.show(below: button, size: NSSize(width: params.webViewWidth, height: params.webViewHeight))
     }

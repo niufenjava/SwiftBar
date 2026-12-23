@@ -2513,6 +2513,29 @@ struct MenubarItemMenuAttachmentTests {
         #expect(metadata.pinnedWebView)
         #expect(!metadata.persistentWebView)
         #expect(metadata.genereteMetadataString().contains(tag))
+        #expect(!metadata.genereteMetadataString().contains("pinnedWebViewKeyboard"))
+    }
+
+    @MainActor @Test func testPinnedWebViewKeyboardOptIn() throws {
+        let keyboard = "<swiftbar.pinnedWebViewKeyboard>true</swiftbar.pinnedWebViewKeyboard>"
+        let metadata = PluginMetadata.parser(script: "<swiftbar.pinnedWebView>true</swiftbar.pinnedWebView>" + keyboard)
+        #expect(metadata.genereteMetadataString().contains(keyboard))
+        metadata.persistentWebView = true
+        let item = makeMenuBarItem(content: "Test | href=about:blank webview=true shortcut=shift+cmd+y", metadata: metadata)
+        defer { item.closePinnedWebPanel() }
+        let toggle = try #require(item.hotKeys.first?.keyUpHandler)
+        toggle()
+        let panel = try #require(item.pinnedWebPanel)
+        #expect(panel.canBecomeKey && !panel.canBecomeMain && !panel.hidesOnDeactivate)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.firstResponder === panel.contentView)
+        item.popoverHideHandler(nil)
+        #expect(panel.isVisible)
+        toggle()
+        #expect(!panel.isVisible)
+        toggle()
+        #expect(panel.isVisible && item.pinnedWebPanel === panel)
+        #expect(panel.firstResponder === panel.contentView)
     }
 
     @MainActor @Test func testPinnedWebViewTogglesWithTitleShortcutAndLeftClick() throws {
