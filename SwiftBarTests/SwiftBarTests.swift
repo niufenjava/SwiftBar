@@ -2502,6 +2502,48 @@ private final class StalePresentationMenu: NSMenu {
 }
 
 struct MenubarItemMenuAttachmentTests {
+    @Test func testPinnedWebViewMetadata() {
+        let tag = "<swiftbar.pinnedWebView>true</swiftbar.pinnedWebView>"
+        for script in ["", "<swiftbar.pinnedWebView>false</swiftbar.pinnedWebView>", "<swiftbar.persistentWebView>true</swiftbar.persistentWebView>"] {
+            let metadata = PluginMetadata.parser(script: script)
+            #expect(!metadata.pinnedWebView)
+            #expect(!metadata.genereteMetadataString().contains("pinnedWebView"))
+        }
+        let metadata = PluginMetadata.parser(script: tag)
+        #expect(metadata.pinnedWebView)
+        #expect(!metadata.persistentWebView)
+        #expect(metadata.genereteMetadataString().contains(tag))
+    }
+
+    @MainActor @Test func testPinnedWebViewTogglesWithTitleShortcutAndLeftClick() throws {
+        let title = "Test | href=about:blank webview=true shortcut=shift+cmd+y"
+        let item = makeMenuBarItem(content: title, metadata: PluginMetadata(persistentWebView: true, pinnedWebView: true))
+        item.optionKeyIsPressed = { false }
+        let open = try #require(item.hotKeys.first?.keyUpHandler)
+        open()
+        let panel = try #require(item.pinnedWebPanel)
+        defer { item.closePinnedWebPanel() }
+        #expect(panel.isVisible && !panel.canBecomeKey && panel.level == .floating)
+        item._updateMenu(content: "Updated " + title)
+        item.popoverHideHandler(nil)
+        #expect(item.pinnedWebPanel === panel && panel.isVisible)
+        let toggle = try #require(item.hotKeys.first?.keyUpHandler)
+        toggle()
+        #expect(!panel.isVisible && !item.hotkeyTrigger)
+        toggle()
+        #expect(item.pinnedWebPanel === panel && panel.isVisible)
+        item.handleBarItemClick(eventType: .leftMouseUp, eventFlagsContainOption: false)
+        #expect(!panel.isVisible)
+        item.handleBarItemClick(eventType: .leftMouseUp, eventFlagsContainOption: false)
+        #expect(item.pinnedWebPanel === panel && panel.isVisible)
+        item.plugin?.metadata?.persistentWebView = false
+        item._updateMenu(content: "Offline | shortcut=shift+cmd+y")
+        let close = try #require(item.hotKeys.first?.keyUpHandler)
+        close()
+        #expect(item.pinnedWebPanel == nil && !panel.isVisible)
+        #expect(item.barItem.menu === item.statusBarMenu)
+    }
+
     @MainActor
     private func makeMenuBarItem(content: String?, metadata: PluginMetadata? = nil) -> MenubarItem {
         let plugin = TestPlugin(id: "attach-test-plugin", file: "/tmp/attach-test-plugin.5s.sh", content: content, lastState: .Success)

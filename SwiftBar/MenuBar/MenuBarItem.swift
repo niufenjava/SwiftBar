@@ -81,6 +81,7 @@ class MenubarItem: NSObject {
     private var aboutPopover = NSPopover()
     private var errorPopover = NSPopover()
     private var webPopover = NSPopover()
+    private(set) var pinnedWebPanel: PinnedWebPanel?
     private var popoverDismissMonitor: Any?
     private let popoverDismissEventMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
 
@@ -138,6 +139,7 @@ class MenubarItem: NSObject {
     }
 
     deinit {
+        pinnedWebPanel?.close()
         contentUpdateCancellable?.cancel()
         titleCycleCancellable?.cancel()
         stalenessCheckCancellable?.cancel()
@@ -161,11 +163,13 @@ class MenubarItem: NSObject {
     }
 
     func hide() {
+        closePinnedWebPanel()
         setVisibility(isVisible: false)
     }
 
     func replacePlugin(_ plugin: Plugin?) {
         dispatchPrecondition(condition: .onQueue(.main))
+        closePinnedWebPanel()
         let wasCyclingTitles = titleCycleCancellable != nil
         contentUpdateCancellable?.cancel()
         titleCycleCancellable?.cancel()
@@ -507,6 +511,20 @@ extension MenubarItem {
     @objc func hideAboutPopover(_ sender: AnyObject?) {
         aboutPopover.performClose(sender)
         stopPopupMonitor()
+    }
+
+    func closePinnedWebPanel() {
+        pinnedWebPanel?.close()
+        pinnedWebPanel = nil
+    }
+
+    private func showPinnedWebPanel(url: URL, params: MenuLineParameters) {
+        guard let button = barItem.button else { return }
+        if pinnedWebPanel?.matches(url: url, zoom: params.webViewZoom) != true {
+            closePinnedWebPanel()
+            pinnedWebPanel = PinnedWebPanel(url: url, zoom: params.webViewZoom)
+        }
+        pinnedWebPanel?.show(below: button, size: NSSize(width: params.webViewWidth, height: params.webViewHeight))
     }
 
     func showWebPopover(url: URL, widht: CGFloat, height: CGFloat, zoom: CGFloat) {
@@ -1379,6 +1397,12 @@ extension MenubarItem {
         if let title = titleLines.first, let kc = MenuLineParameters(line: title).shortcut {
             addShortcut(shortcut: HotKey(keyCombo: kc)) { [weak self] in
                 self?.hotkeyTrigger = true
+                // A programmatic click can inherit a stale mouse event (or none).
+                if let self, self.pinnedWebPanel?.isVisible == true ||
+                    (self.plugin?.metadata?.pinnedWebView == true && MenuLineParameters(line: self.currentTitleLine).webView) {
+                    self.handleBarItemClick(eventType: .keyUp, eventFlagsContainOption: false)
+                    return
+                }
                 self?.barItem.button?.performClick(nil)
             }
         }
@@ -1921,7 +1945,19 @@ extension MenubarItem {
             defer { pendingOptionClickReveal = false }
             showMenu()
         case .runTitleAction:
-            if performItemAction(params: MenuLineParameters(line: currentTitleLine)) {
+            if let panel = pinnedWebPanel, panel.isVisible {
+                if hotkeyTrigger || eventType == .leftMouseUp {
+                    if plugin?.metadata?.persistentWebView == true {
+                        panel.orderOut(nil)
+                    } else {
+                        closePinnedWebPanel()
+                    }
+                    syncMenuAttachment()
+                }
+                hotkeyTrigger = false
+                return
+            }
+            if performItemAction(params: MenuLineParameters(line: currentTitleLine), isTitle: true) {
                 // menuWillOpen never runs on this path, so consume the
                 // one-shot hotkey flag here — otherwise the next real
                 // option-click would still read as hotkey-driven.
@@ -2025,6 +2061,11 @@ extension MenubarItem {
     /// those keep the `barItemClicked`/`showMenu` path.
     func syncMenuAttachment() {
         guard !isOpen else { return }
+        // A refresh can temporarily remove the title URL. Keep the close gesture reachable.
+        if pinnedWebPanel?.isVisible == true {
+            barItem.menu = nil
+            return
+        }
         let attach = Self.shouldAttachMenuToBarItem(
             titleHasAction: !Self.actionKinds(for: MenuLineParameters(line: currentTitleLine)).isEmpty,
             refreshesOnOpen: refreshOnOpen && plugin?.type == .Executable
@@ -2063,7 +2104,7 @@ extension MenubarItem {
         return actions
     }
 
-    @discardableResult func performItemAction(params: MenuLineParameters) -> Bool {
+    @discardableResult func performItemAction(params: MenuLineParameters, isTitle: Bool = false) -> Bool {
         var out = false
         let actions = Self.actionKinds(for: params)
         let shouldTriggerStandaloneRefresh = actions.contains(.refresh) && !actions.contains(.bash) && !actions.contains(.stdin)
@@ -2091,7 +2132,9 @@ extension MenubarItem {
         }
 
         if actions.contains(.href), let url = params.href?.getURL() {
-            if params.webView {
+            if isTitle, params.webView, plugin?.metadata?.pinnedWebView == true {
+                showPinnedWebPanel(url: url, params: params)
+            } else if params.webView {
                 showWebPopover(
                     url: url,
                     widht: params.webViewWidth,

@@ -298,6 +298,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
     }
 
     func applicationWillTerminate(_: Notification) {
+        pluginManager.menuBarItems.values.forEach { $0.closePinnedWebPanel() }
         pluginManager.terminateAllPlugins()
     }
 

@@ -92,3 +92,46 @@ struct WebPanelView: View {
         }
     }
 }
+
+final class PinnedWebPanel: NSPanel {
+    private final class PanelWebView: WKWebView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    private let coordinator: WebView.Coordinator
+
+    init(url: URL, zoom: CGFloat) {
+        let view = WebView(request: URLRequest(url: url), zoomFactor: zoom)
+        coordinator = view.makeCoordinator()
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        level = .floating
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        acceptsMouseMovedEvents = true
+
+        let webView = PanelWebView()
+        contentView = webView
+        webView.navigationDelegate = coordinator
+        webView.load(view.request)
+    }
+
+    func matches(url: URL, zoom: CGFloat) -> Bool {
+        coordinator.parent.request.url == url && coordinator.parent.zoomFactor == zoom
+    }
+
+    func show(below button: NSStatusBarButton, size: NSSize) {
+        guard let window = button.window, let screen = window.screen else { return }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let bounds = screen.visibleFrame
+        let width = min(max(size.width, 1), bounds.width)
+        let height = min(max(size.height, 1), bounds.height)
+        let x = min(max(anchor.midX - width / 2, bounds.minX), bounds.maxX - width)
+        let y = max(bounds.minY, min(anchor.minY, bounds.maxY) - height)
+        setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        orderFrontRegardless()
+    }
+}
