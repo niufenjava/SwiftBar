@@ -10,6 +10,10 @@ struct StreamContentParser {
     private var pendingLine = ""
     private var block = ""
 
+    init(useTrailingSeparator: Bool) {
+        self.useTrailingSeparator = useTrailingSeparator
+    }
+
     mutating func consume(_ chunk: String) -> [String] {
         pendingLine += chunk
         var completedBlocks: [String] = []
