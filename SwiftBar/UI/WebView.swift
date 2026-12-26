@@ -94,8 +94,75 @@ struct WebPanelView: View {
 }
 
 final class PinnedWebPanel: NSPanel {
+    static let titleBarHeight: CGFloat = 30
+    static let resetPositionURL = URL(string: "swiftbar-panel://reset-position")!
+
     private final class PanelWebView: WKWebView {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    private final class TitleBarView: NSView {
+        var onDragBegan: (() -> Void)?
+        var onDragEnded: (() -> Void)?
+
+        private var dragStartMouse: NSPoint?
+        private var dragStartOrigin: NSPoint?
+
+        init(title: String) {
+            super.init(frame: .zero)
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 13, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingTail
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: centerYAnchor),
+                label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            fatalError("init(coder:) is not supported")
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let superview, bounds.contains(convert(point, from: superview)) else { return nil }
+            return self
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.windowBackgroundColor.setFill()
+            bounds.fill()
+            NSColor.separatorColor.setFill()
+            NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = window?.frame.origin
+            onDragBegan?()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let dragStartMouse, let dragStartOrigin, let window else { return }
+            let location = NSEvent.mouseLocation
+            window.setFrameOrigin(NSPoint(
+                x: dragStartOrigin.x + location.x - dragStartMouse.x,
+                y: dragStartOrigin.y + location.y - dragStartMouse.y
+            ))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            dragStartMouse = nil
+            dragStartOrigin = nil
+            onDragEnded?()
+        }
     }
 
     override var canBecomeKey: Bool { keyboardEnabled }
@@ -103,11 +170,20 @@ final class PinnedWebPanel: NSPanel {
 
     private let keyboardEnabled: Bool
     private let coordinator: WebView.Coordinator
+    private let positionKey: String
+    private let container = NSView(frame: .zero)
+    private let titleBar: TitleBarView
+    private let webView = PanelWebView()
+    private weak var anchorButton: NSStatusBarButton?
+    private var lastRequestedSize: NSSize = .zero
+    private var originBeforeDrag: NSPoint = .zero
 
-    init(url: URL, zoom: CGFloat, keyboardEnabled: Bool) {
+    init(url: URL, zoom: CGFloat, keyboardEnabled: Bool, title: String, positionKey: String) {
         self.keyboardEnabled = keyboardEnabled
+        self.positionKey = positionKey
         let view = WebView(request: URLRequest(url: url), zoomFactor: zoom)
         coordinator = view.makeCoordinator()
+        titleBar = TitleBarView(title: title)
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .floating
         hidesOnDeactivate = false
@@ -115,9 +191,20 @@ final class PinnedWebPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         acceptsMouseMovedEvents = true
 
-        let webView = PanelWebView()
-        contentView = webView
-        webView.navigationDelegate = coordinator
+        titleBar.onDragBegan = { [weak self] in
+            guard let self else { return }
+            self.originBeforeDrag = self.frame.origin
+        }
+        titleBar.onDragEnded = { [weak self] in
+            guard let self else { return }
+            guard self.frame.origin != self.originBeforeDrag else { return }
+            self.saveOrigin(self.frame.origin)
+        }
+
+        container.addSubview(webView)
+        container.addSubview(titleBar)
+        contentView = container
+        webView.navigationDelegate = self
         webView.load(view.request)
     }
 
@@ -126,18 +213,85 @@ final class PinnedWebPanel: NSPanel {
     }
 
     func show(below button: NSStatusBarButton, size: NSSize) {
+        anchorButton = button
+        lastRequestedSize = size
         guard let window = button.window, let screen = window.screen else { return }
-        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
-        let bounds = screen.visibleFrame
-        let width = min(max(size.width, 1), bounds.width)
-        let height = min(max(size.height, 1), bounds.height)
-        let x = min(max(anchor.midX - width / 2, bounds.minX), bounds.maxX - width)
-        let y = max(bounds.minY, min(anchor.minY, bounds.maxY) - height)
-        setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        let visible = screen.visibleFrame
+        let barHeight = Self.titleBarHeight
+        let width = min(max(size.width, 1), visible.width)
+        let contentHeight = min(max(size.height, 1), max(visible.height - barHeight, 1))
+        let frameSize = NSSize(width: width, height: contentHeight + barHeight)
+        let origin = restoredOrigin(for: frameSize) ?? defaultOrigin(below: button, window: window, size: frameSize, visible: visible)
+        setFrame(NSRect(origin: origin, size: frameSize), display: true)
+        layoutContent(in: frameSize)
         orderFrontRegardless()
         if keyboardEnabled {
             makeKey()
-            makeFirstResponder(contentView)
+            makeFirstResponder(webView)
         }
+    }
+
+    private func layoutContent(in size: NSSize) {
+        container.frame = NSRect(origin: .zero, size: size)
+        let barHeight = min(Self.titleBarHeight, size.height)
+        webView.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height - barHeight)
+        titleBar.frame = NSRect(x: 0, y: size.height - barHeight, width: size.width, height: barHeight)
+    }
+
+    private func defaultOrigin(below button: NSStatusBarButton, window: NSWindow, size: NSSize, visible: NSRect) -> NSPoint {
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let x = min(max(anchor.midX - size.width / 2, visible.minX), max(visible.maxX - size.width, visible.minX))
+        let y = max(visible.minY, min(anchor.minY, visible.maxY) - size.height)
+        return NSPoint(x: x, y: y)
+    }
+
+    private var frameKey: String { "PinnedWebPanel Frame \(positionKey)" }
+
+    private func saveOrigin(_ origin: NSPoint) {
+        UserDefaults.standard.set("\(origin.x),\(origin.y)", forKey: frameKey)
+    }
+
+    private func savedOrigin() -> NSPoint? {
+        guard let value = UserDefaults.standard.string(forKey: frameKey) else { return nil }
+        let parts = value.split(separator: ",")
+        guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]) else { return nil }
+        return NSPoint(x: x, y: y)
+    }
+
+    private func restoredOrigin(for size: NSSize) -> NSPoint? {
+        guard let saved = savedOrigin() else { return nil }
+        let frame = NSRect(origin: saved, size: size)
+        for screen in NSScreen.screens {
+            let visible = screen.visibleFrame
+            let intersection = frame.intersection(visible)
+            guard !intersection.isNull,
+                  intersection.width >= min(size.width, 120),
+                  intersection.height >= Self.titleBarHeight else { continue }
+            let x = max(visible.minX, min(saved.x, visible.maxX - size.width))
+            let y = max(visible.minY, min(saved.y, visible.maxY - size.height))
+            return NSPoint(x: x, y: y)
+        }
+        return nil
+    }
+
+    private func resetToDefaultPosition() {
+        UserDefaults.standard.removeObject(forKey: frameKey)
+        guard let button = anchorButton, lastRequestedSize != .zero else { return }
+        show(below: button, size: lastRequestedSize)
+    }
+}
+
+extension PinnedWebPanel: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.request.url == Self.resetPositionURL {
+            decisionHandler(.cancel)
+            resetToDefaultPosition()
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        coordinator.webView(webView, didFinish: navigation)
     }
 }

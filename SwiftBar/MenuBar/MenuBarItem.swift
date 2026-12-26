@@ -523,7 +523,13 @@ extension MenubarItem {
         let keyboardEnabled = plugin?.metadata?.pinnedWebViewKeyboard == true
         if pinnedWebPanel?.matches(url: url, zoom: params.webViewZoom, keyboardEnabled: keyboardEnabled) != true {
             closePinnedWebPanel()
-            pinnedWebPanel = PinnedWebPanel(url: url, zoom: params.webViewZoom, keyboardEnabled: keyboardEnabled)
+            pinnedWebPanel = PinnedWebPanel(
+                url: url,
+                zoom: params.webViewZoom,
+                keyboardEnabled: keyboardEnabled,
+                title: "SwiftBar: \(plugin?.name ?? "")",
+                positionKey: plugin?.id ?? url.absoluteString
+            )
         }
         pinnedWebPanel?.show(below: button, size: NSSize(width: params.webViewWidth, height: params.webViewHeight))
     }
