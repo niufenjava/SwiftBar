@@ -2538,6 +2538,29 @@ struct MenubarItemMenuAttachmentTests {
         #expect(panel.firstResponder === panel.contentView)
     }
 
+    @MainActor @Test func testPinnedWebPanelAlwaysOnTopDefaultAndPersistence() throws {
+        let key = "always-on-top-test-\(UUID().uuidString)"
+        let defaultsKey = "PinnedWebPanel AlwaysOnTop \(key)"
+        defer { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+        let url = try #require(URL(string: "about:blank"))
+
+        let panel = PinnedWebPanel(url: url, zoom: 1, keyboardEnabled: false, title: "Test", positionKey: key, defaultAlwaysOnTop: true)
+        defer { panel.close() }
+        #expect(panel.alwaysOnTop)
+        panel.setAlwaysOnTop(false)
+        #expect(!panel.alwaysOnTop)
+        #expect(UserDefaults.standard.object(forKey: defaultsKey) as? Bool == false)
+
+        let restored = PinnedWebPanel(url: url, zoom: 1, keyboardEnabled: false, title: "Test", positionKey: key, defaultAlwaysOnTop: true)
+        defer { restored.close() }
+        #expect(!restored.alwaysOnTop)
+
+        UserDefaults.standard.removeObject(forKey: defaultsKey)
+        let fallback = PinnedWebPanel(url: url, zoom: 1, keyboardEnabled: false, title: "Test", positionKey: key, defaultAlwaysOnTop: false)
+        defer { fallback.close() }
+        #expect(!fallback.alwaysOnTop)
+    }
+
     @MainActor @Test func testPinnedWebViewTogglesWithTitleShortcutAndLeftClick() throws {
         let title = "Test | href=about:blank webview=true shortcut=shift+cmd+y"
         let item = makeMenuBarItem(content: title, metadata: PluginMetadata(persistentWebView: true, pinnedWebView: true))

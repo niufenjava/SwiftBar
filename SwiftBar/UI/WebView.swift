@@ -96,6 +96,7 @@ struct WebPanelView: View {
 final class PinnedWebPanel: NSPanel {
     static let titleBarHeight: CGFloat = 30
     static let resetPositionURL = URL(string: "swiftbar-panel://reset-position")!
+    static let setAlwaysOnTopPrefix = "swiftbar-panel://set-always-on-top"
 
     private final class PanelWebView: WKWebView {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -171,16 +172,28 @@ final class PinnedWebPanel: NSPanel {
     private let keyboardEnabled: Bool
     private let coordinator: WebView.Coordinator
     private let positionKey: String
+    private let alwaysOnTopKey: String
     private let container = NSView(frame: .zero)
     private let titleBar: TitleBarView
     private let webView = PanelWebView()
     private weak var anchorButton: NSStatusBarButton?
     private var lastRequestedSize: NSSize = .zero
     private var originBeforeDrag: NSPoint = .zero
+    private var dismissMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private(set) var alwaysOnTop: Bool
+    var onAutoHide: (() -> Void)?
 
-    init(url: URL, zoom: CGFloat, keyboardEnabled: Bool, title: String, positionKey: String) {
+    init(url: URL, zoom: CGFloat, keyboardEnabled: Bool, title: String, positionKey: String, defaultAlwaysOnTop: Bool = true) {
         self.keyboardEnabled = keyboardEnabled
         self.positionKey = positionKey
+        let key = "PinnedWebPanel AlwaysOnTop \(positionKey)"
+        alwaysOnTopKey = key
+        if let stored = UserDefaults.standard.object(forKey: key) as? Bool {
+            alwaysOnTop = stored
+        } else {
+            alwaysOnTop = defaultAlwaysOnTop
+        }
         let view = WebView(request: URLRequest(url: url), zoomFactor: zoom)
         coordinator = view.makeCoordinator()
         titleBar = TitleBarView(title: title)
@@ -229,6 +242,68 @@ final class PinnedWebPanel: NSPanel {
             makeKey()
             makeFirstResponder(webView)
         }
+        updateDismissMonitors()
+    }
+
+    func setAlwaysOnTop(_ on: Bool) {
+        alwaysOnTop = on
+        UserDefaults.standard.set(on, forKey: alwaysOnTopKey)
+        updateDismissMonitors()
+        pushPanelState()
+    }
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        stopDismissMonitors()
+    }
+
+    override func close() {
+        stopDismissMonitors()
+        super.close()
+    }
+
+    deinit {
+        stopDismissMonitors()
+    }
+
+    private func updateDismissMonitors() {
+        stopDismissMonitors()
+        guard isVisible, !alwaysOnTop else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        dismissMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.autoHide()
+            }
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.autoHide()
+        }
+    }
+
+    private func stopDismissMonitors() {
+        if let monitor = dismissMonitor {
+            NSEvent.removeMonitor(monitor)
+            dismissMonitor = nil
+        }
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            spaceObserver = nil
+        }
+    }
+
+    private func autoHide() {
+        guard isVisible, !alwaysOnTop else { return }
+        orderOut(nil)
+        onAutoHide?()
+    }
+
+    private func pushPanelState() {
+        let script = "window.__swiftbarPanelState = { alwaysOnTop: \(alwaysOnTop ? "true" : "false") }; window.dispatchEvent(new Event('swiftbar-panel-state'));"
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
     private func layoutContent(in size: NSSize) {
@@ -288,10 +363,22 @@ extension PinnedWebPanel: WKNavigationDelegate {
             resetToDefaultPosition()
             return
         }
+        if let url = navigationAction.request.url,
+           url.scheme == "swiftbar-panel", url.host == "set-always-on-top"
+        {
+            decisionHandler(.cancel)
+            let on = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?
+                .first(where: { $0.name == "on" })?
+                .value
+            setAlwaysOnTop(on == "1" || on == "true")
+            return
+        }
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         coordinator.webView(webView, didFinish: navigation)
+        pushPanelState()
     }
 }

@@ -521,15 +521,21 @@ extension MenubarItem {
     private func showPinnedWebPanel(url: URL, params: MenuLineParameters) {
         guard let button = barItem.button else { return }
         let keyboardEnabled = plugin?.metadata?.pinnedWebViewKeyboard == true
+        let defaultAlwaysOnTop = plugin?.metadata?.pinnedWebView == true
         if pinnedWebPanel?.matches(url: url, zoom: params.webViewZoom, keyboardEnabled: keyboardEnabled) != true {
             closePinnedWebPanel()
-            pinnedWebPanel = PinnedWebPanel(
+            let panel = PinnedWebPanel(
                 url: url,
                 zoom: params.webViewZoom,
                 keyboardEnabled: keyboardEnabled,
                 title: "SwiftBar: \(plugin?.name ?? "")",
-                positionKey: plugin?.id ?? url.absoluteString
+                positionKey: plugin?.id ?? url.absoluteString,
+                defaultAlwaysOnTop: defaultAlwaysOnTop
             )
+            panel.onAutoHide = { [weak self] in
+                self?.syncMenuAttachment()
+            }
+            pinnedWebPanel = panel
         }
         pinnedWebPanel?.show(below: button, size: NSSize(width: params.webViewWidth, height: params.webViewHeight))
     }
